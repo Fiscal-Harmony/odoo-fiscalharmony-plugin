@@ -355,14 +355,24 @@
                         class="btn-primary o_fh_btn_fiscalize"
                         invisible="move_type not in ('out_invoice', 'out_refund') or state != 'posted' or zimra_status in ('fiscalized', 'sent')"
                         confirm="Are you sure you want to fiscalize this invoice with ZIMRA?"/>
+                <button name="action_fiscalize_invoice"
+                        string="Fiscalize Credit Note"
+                        type="object"
+                        class="btn-primary o_fh_btn_fiscalize"
+                        invisible="move_type != 'out_refund' or state != 'posted' or zimra_status in ('fiscalized', 'sent')"
+                        confirm="Are you sure you want to fiscalize this credit note with ZIMRA?"/>
             </xpath>
              <xpath expr="//header" position="inside">
                 <button name="action_download_fiscal_pdf"
                         string="Download Fiscal Invoice"
                         type="object"
                         class="btn-primary o_fh_btn_fiscalize"
-                        invisible=" zimra_status not in ('fiscalized')"
-                        />
+                        invisible="move_type == 'out_refund' or zimra_status not in ('fiscalized')"/>
+                <button name="action_download_fiscal_pdf"
+                        string="Download Credit Note"
+                        type="object"
+                        class="btn-primary o_fh_btn_fiscalize"
+                        invisible="move_type != 'out_refund' or zimra_status not in ('fiscalized')"/>
             </xpath>
 
         </field>
