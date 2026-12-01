@@ -68,9 +68,11 @@ class PosOrder(models.Model):
 
         if result:
             message = f'Order {self.name} has been successfully fiscalized'
+            links = []
             if self.fiscal_pdf_attachment_id:
                 pdf_url = f'/web/content/{self.fiscal_pdf_attachment_id.id}?filename=FiscalInvoice.pdf'
-                message += f'. <a href="{pdf_url}" target="_blank" class="btn btn-primary btn-sm">View PDF</a>'
+                message += '. %s'
+                links = [{'label': 'View PDF', 'url': pdf_url}]
 
             return {
                 'type': 'ir.actions.client',
@@ -80,6 +82,7 @@ class PosOrder(models.Model):
                     'message': message,
                     'type': 'success',
                     'sticky': bool(self.fiscal_pdf_attachment_id),
+                    'links': links,
                 }
             }
         else:
@@ -165,13 +168,17 @@ class PosOrder(models.Model):
             if self._is_fiscalization_successful(response_data):
                 # response_data is a list, so get the first element
                 response = response_data[0] if response_data else {}
-                fiscalday = response.get("FiscalDay")
-                invoice_number = response.get("InvoiceNumber")
+                # FiscalDay / InvoiceNumber / QR URL come inside QrData
+                qr_data = response.get("QrData") or {}
+                if not isinstance(qr_data, dict):
+                    qr_data = {}
+                fiscalday = response.get("FiscalDay") or qr_data.get("FiscalDay")
+                invoice_number = response.get("InvoiceNumber") or qr_data.get("InvoiceNumber")
 
                 self.zimra_status = 'fiscalized'
                 self.zimra_fiscal_number = f"{invoice_number}/{fiscalday}"
                 self.zimra_fiscalized_date = fields.Datetime.now()
-                self.zimra_qr_code = response.get('QrData')
+                self.zimra_qr_code = qr_data.get('QrCodeUrl') or response.get('QrData')
                 self.fiscalized_pdf = response.get('FiscalInvoicePdf')
                 self.zimra_verification_url = response.get('verification_url')
 
@@ -260,7 +267,17 @@ class PosOrder(models.Model):
             return False
 
         response = response_data[0]
-        return not response.get("Error")  # True if Error is None or ''
+        error = response.get("Error") or ""
+        if not error:
+            return True  # True if Error is None or ''
+        
+        # Already fiscalised earlier: the API sends back the original QR and PDF,
+        # so treat it as fiscalised and save them like a normal success
+        return (
+            error.startswith("Already processed invoice number")
+            and bool(response.get("QrData"))
+            and bool(response.get("FiscalInvoicePdf"))
+        )
 
     def action_retry_fiscalization(self):
         """Retry fiscalization for failed orders"""
@@ -489,11 +506,11 @@ class PosOrder(models.Model):
 
         return {
             "Name": self.partner_id.name,
-            "Tin": tin,
-            "VatNumber": vat,
-            "Address": self._get_customer_address(),
-            "Phone": self.partner_id.phone or "",
-            "Email": self.partner_id.email or ""
+            "Tin": tin or None,
+            "VatNumber": vat or None,
+            "Address": self._get_customer_address() or None,
+            "Phone": self.partner_id.phone or None,
+            "Email": self.partner_id.email or None
         }
 
     def __get_line_items(self, tax_mappings):
@@ -570,10 +587,10 @@ class PosOrder(models.Model):
     def _get_customer_address(self):
         """Get customer address as a structured dictionary"""
         if not self.partner_id:
-            return {}
+            return None
 
         return {
-            "Province": self.partner_id.state_id.name if self.partner_id.state_id else '',
+            "Province": self.partner_id.state_id.name if self.partner_id.state_id else None,
             "Street": self.partner_id.street2 or '',
             "HouseNo": self.partner_id.street or '',
             "City": self.partner_id.city or ''

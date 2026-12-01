@@ -71,7 +71,8 @@ class AccountMove(models.Model):
             message = f'Invoice {self.name} has been successfully fiscalized'
             if self.fiscal_pdf_attachment_id:
                 pdf_url = f'/web/content/{self.fiscal_pdf_attachment_id.id}?filename=FiscalInvoice_{self.name}.pdf'
-                message += f'. <a href="{pdf_url}" target="_blank" class="btn btn-primary btn-sm">View PDF</a>'
+                message += '. %s'
+                links = [{'label': 'View PDF', 'url': pdf_url}]
 
             return {
                 'type': 'ir.actions.client',
@@ -81,6 +82,7 @@ class AccountMove(models.Model):
                     'message': message,
                     'type': 'success',
                     'sticky': bool(self.fiscal_pdf_attachment_id),
+                    'links': links,
                 }
             }
         else:
@@ -254,13 +256,17 @@ class AccountMove(models.Model):
             if self._is_fiscalization_successful(response_data):
                 # response_data is a list, so get the first element
                 response = response_data[0] if response_data else {}
-                fiscalday = response.get("FiscalDay")
-                invoice_number = response.get("InvoiceNumber")
+                # FiscalDay / InvoiceNumber / QR URL come inside QrData
+                qr_data = response.get("QrData") or {}
+                if not isinstance(qr_data, dict):
+                    qr_data = {}
+                fiscalday = response.get("FiscalDay") or qr_data.get("FiscalDay")
+                invoice_number = response.get("InvoiceNumber") or qr_data.get("InvoiceNumber")
 
                 self.zimra_status = 'fiscalized'
                 self.zimra_fiscal_number = f"{invoice_number}/{fiscalday}"
                 self.zimra_fiscalized_date = fields.Datetime.now()
-                self.zimra_qr_code = response.get('QrData')
+                self.zimra_qr_code = qr_data.get('QrCodeUrl') or response.get('QrData')
                 self.zimra_verification_url = response.get('verification_url')
 
                 # Store PDF data like POS
@@ -325,7 +331,17 @@ class AccountMove(models.Model):
             return False
 
         response = response_data[0]
-        return not response.get("Error")  # True if Error is None or ''
+        error = response.get("Error") or ""
+        if not error:
+            return True  # True if Error is None or ''
+        
+        # Already fiscalised earlier: the API sends back the original QR and PDF
+        # so treat it as fiscalised and save them like a normal success
+        return (
+            error.startswith("Already processed invoice number")
+            and bool(response.get("QrData"))
+            and bool(response.get("FiscalInvoicePdf"))
+        )
 
     def _should_fiscalize(self):
         """Check if invoice should be fiscalized"""
@@ -541,7 +557,7 @@ class AccountMove(models.Model):
             if line.discount:
                 discount_amount = line.price_unit * line.quantity * line.discount / 100
                 if self.move_type == 'out_refund':
-                    discount_amount = abs(discount_amount)
+                    discount_amount = 0
                 discount_amounts.append(f"{abs(discount_amount):.2f}")
 
         return discount_amounts
